@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>رادار الواي فاي 📡</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;margin:0;padding:20px}
+h1{margin:0 0 4px} .sub{color:#94a3b8;margin-bottom:16px}
+.card{background:#1e293b;border-radius:12px;padding:16px;margin-bottom:12px}
+#status{font-size:28px;font-weight:bold}
+#status.calm{color:#4ade80} #status.move{color:#f87171}
+#status.cal{color:#facc15} #status.off{color:#94a3b8}
+canvas{width:100%;height:220px;background:#0b1220;border-radius:8px}
+.row{display:flex;gap:16px;flex-wrap:wrap}.row div{font-size:15px}
+.log{font-size:14px;line-height:1.9;color:#cbd5e1}
+.badge{display:inline-block;background:#334155;border-radius:6px;padding:2px 8px;font-size:13px}
+input{flex:1;min-width:220px;background:#0b1220;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:10px;font-size:15px;direction:ltr;text-align:left}
+button{background:#0284c7;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;cursor:pointer}
+button:hover{background:#0369a1}
+.hint{color:#94a3b8;font-size:14px;line-height:1.7}
+.warn{color:#facc15;font-size:14px;line-height:1.7}
+</style></head>
+<body>
+<h1>📡 رادار الواي فاي</h1>
+<div class="sub">بيقرأ قوة إشارة الواي فاي وبيكشف الحركة من تذبذبها — من غير كاميرا ولا حساس</div>
+
+<div class="card">
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <input id="srv" placeholder="عنوان السيرفر — مثال: http://192.168.1.5:8000">
+    <button id="connectBtn">اتصال</button>
+  </div>
+  <div class="hint" id="srvHint" style="margin-top:8px"></div>
+</div>
+
+<div class="card"><div id="status" class="off">⚪ مش متصل — اكتب عنوان السيرفر واضغط اتصال</div>
+<div class="row" style="margin-top:10px">
+<div>الإشارة: <b id="rssi">—</b></div>
+<div>نقطة الحركة: <b id="score">—</b></div>
+<div>العتبة: <b id="thr">—</b></div>
+<div>المصدر: <span class="badge" id="src">—</span></div>
+</div></div>
+<div class="card"><canvas id="chart" width="900" height="220"></canvas>
+<div style="color:#94a3b8;font-size:13px;margin-top:6px">الخط الأبيض = قوة الإشارة — لما حد يمشي بين اللابتوب والراوتر هتلاقيه بيتهز جامد</div></div>
+<div class="card"><b>📋 الأحداث</b><div class="log" id="log">لسه مفيش أحداث…</div></div>
+<div class="card"><b>إزاي تشغّل الرادار؟</b>
+<div class="hint">
+• الصفحة دي للعرض بس — الحساس لازم يشتغل على لابتوب في البيت: <code>python3 radar.py</code>.<br>
+• وانت على نفس الواي فاي: اكتب عنوان اللابتوب المحلي (السكربت بيطبعه، زي <code>http://192.168.1.5:8000</code>).<br>
+• ومن برّه البيت: شغّل نفق مجاني على اللابتوب <code>cloudflared tunnel --url http://localhost:8000</code> والصق الرابط الـ https اللي يطلع هنا (الصفحة بتمنع عناوين http وانت فاتحها بـ https).<br>
+• أو من الآيفون: Shortcut يقرأ RSSI ويبعتها لـ <code>/report</code> على السيرفر.
+</div></div>
+
+<script>
+const pts=[];
+const cv=document.getElementById('chart'), ctx=cv.getContext('2d');
+const statusEl=document.getElementById('status');
+const srvInput=document.getElementById('srv');
+const hintEl=document.getElementById('srvHint');
+let es=null;
+
+function draw(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  if(pts.length<2) return;
+  const t0=pts[0].t, t1=pts[pts.length-1].t;
+  let mn=Math.min(...pts.map(p=>p.v)), mx=Math.max(...pts.map(p=>p.v));
+  if(mx-mn<2){mx=mn+2;}
+  ctx.strokeStyle='#334155'; ctx.beginPath();
+  for(let i=0;i<=4;i++){const y=20+i*45; ctx.moveTo(0,y); ctx.lineTo(cv.width,y);} ctx.stroke();
+  ctx.strokeStyle='#38bdf8'; ctx.lineWidth=2; ctx.beginPath();
+  pts.forEach((p,i)=>{const x=(p.t-t0)/Math.max(t1-t0,1)*cv.width;
+    const y=200-((p.v-mn)/(mx-mn))*180; i?ctx.lineTo(x,y):ctx.moveTo(x,y);});
+  ctx.stroke();
+}
+
+function connect(url){
+  url=(url||'').trim().replace(/\/+$/,'');
+  if(!url) return;
+  if(location.protocol==='https:' && url.startsWith('http://')){
+    statusEl.className='off';
+    statusEl.textContent='⚠️ المتصفح منع الاتصال: الصفحة https والسيرفر http — استخدم رابط نفق https (cloudflared) بدل عنوان الشبكة المحلية';
+    return;
+  }
+  if(es) es.close();
+  localStorage.setItem('radarServer', url);
+  hintEl.textContent='متصل بـ: '+url;
+  statusEl.className='cal'; statusEl.textContent='⏳ جاري الاتصال بالسيرفر…';
+  es=new EventSource(url+'/stream');
+  es.onopen=()=>{ statusEl.className='cal'; statusEl.textContent='⏳ متصل — في انتظار قراءات…'; };
+  es.onerror=()=>{ statusEl.className='off'; statusEl.textContent='⚠️ تعذّر الاتصال بالسيرفر — تأكد إنه شغال والعنوان صح'; };
+  es.onmessage=e=>{
+    const d=JSON.parse(e.data);
+    if(d.calibrating){statusEl.className='cal'; statusEl.textContent='⏳ جاري المعايرة… خلي الأوضة هادية 10 ثواني';}
+    else if(d.motion){statusEl.className='move'; statusEl.textContent='🔴 فيه حركة!';}
+    else{statusEl.className='calm'; statusEl.textContent='🟢 هادي — مفيش حركة';}
+    document.getElementById('rssi').textContent=d.rssi==null?'—':d.rssi+' '+d.unit;
+    document.getElementById('score').textContent=d.score.toFixed(2);
+    document.getElementById('thr').textContent=d.threshold==null?'—':d.threshold.toFixed(2);
+    document.getElementById('src').textContent=d.source||'—';
+    if(d.rssi!=null){pts.push({t:Date.now()/1000,v:d.rssi}); while(pts.length&&pts[0].t<pts[pts.length-1].t-60)pts.shift(); draw();}
+    if(d.events.length){document.getElementById('log').innerHTML=d.events.map(x=>new Date(x[0]*1000).toLocaleTimeString('ar-EG')+' — '+x[1]).join('<br>');}
+  };
+}
+
+document.getElementById('connectBtn').onclick=()=>connect(srvInput.value);
+
+// لو الصفحة نفسها شغالة من السيرفر (localhost:8000) اتصل بيه على طول
+if(location.hostname==='localhost'||location.hostname==='127.0.0.1'){
+  connect(location.origin);
+}else{
+  const saved=localStorage.getItem('radarServer');
+  if(saved){ srvInput.value=saved; connect(saved); }
+  else{
+    hintEl.textContent='افتح السكربت على اللابتوب والصق عنوانه هنا — أو استخدم رابط النفق لو انت برّه البيت.';
+  }
+}
+</script>
+</body>
+</html>
